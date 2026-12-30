@@ -1,0 +1,1102 @@
+<!DOCTYPE html>
+<html lang="zh-TW" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>快傳清空 DropClear | 跨裝置照片與影片點對點快傳</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['"Noto Sans TC"', '"Inter"', 'sans-serif'],
+                        mono: ['"JetBrains Mono"', 'monospace'],
+                    },
+                    colors: {
+                        slate: {
+                            950: '#070b14',
+                            900: '#0f172a',
+                            850: '#162032',
+                            800: '#1e293b',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <!-- Google Fonts: Noto Sans TC & JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+
+    <!-- PeerJS for WebRTC P2P -->
+    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+    <!-- QRCode.js for generating QR Codes -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+
+    <style>
+        body {
+            background-color: #070b14;
+            color: #f1f5f9;
+            background-image: 
+                radial-gradient(circle at 15% 15%, rgba(56, 189, 248, 0.08) 0%, transparent 40%),
+                radial-gradient(circle at 85% 85%, rgba(16, 185, 129, 0.06) 0%, transparent 40%);
+            min-height: 100vh;
+            -webkit-tap-highlight-color: transparent;
+        }
+        /* 自訂捲軸 */
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: #0f172a; }
+        ::-webkit-scrollbar-thumb { background: #334155; border-radius: 9999px; }
+        ::-webkit-scrollbar-thumb:hover { background: #475569; }
+
+        /* 呼吸燈動畫 */
+        @keyframes pulse-ring {
+            0% { transform: scale(0.8); opacity: 0.8; }
+            100% { transform: scale(2.2); opacity: 0; }
+        }
+        .status-ping {
+            position: relative;
+        }
+        .status-ping::before {
+            content: '';
+            position: absolute;
+            inset: 0;
+            border-radius: 9999px;
+            background: inherit;
+            animation: pulse-ring 1.8s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+        }
+
+        /* 玻璃擬態卡片 */
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.75);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(51, 65, 85, 0.5);
+        }
+
+        /* 隱藏 QRCode.js 產生的多餘 img border */
+        #qrcode-container img {
+            margin: 0 auto;
+            border-radius: 0.5rem;
+        }
+    </style>
+</head>
+<body class="flex flex-col min-h-screen antialiased selection:bg-sky-500/30 selection:text-sky-200">
+
+    <!-- 頂部導航與連線狀態列 -->
+    <header class="sticky top-0 z-40 glass-panel border-b border-slate-800/80">
+        <div class="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+            <!-- Logo -->
+            <div class="flex items-center gap-2.5 cursor-pointer" onclick="confirmResetToHome()">
+                <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-500 to-emerald-500 flex items-center justify-center shadow-lg shadow-sky-500/20">
+                    <svg class="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="text-base sm:text-lg font-bold tracking-tight text-white leading-tight">快傳清空 <span class="text-sky-400 font-mono text-xs sm:text-sm font-medium">DropClear</span></h1>
+                </div>
+            </div>
+
+            <!-- 連線狀態與操作 -->
+            <div class="flex items-center gap-2 sm:gap-3">
+                <div id="status-badge" class="flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-800/90 border border-slate-700/80 text-xs sm:text-sm font-medium text-slate-300">
+                    <span id="status-dot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+                    <span id="status-text">未連線</span>
+                </div>
+                <button id="btn-disconnect" onclick="disconnectAndReset()" class="hidden px-3 py-1.5 rounded-full bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-400 text-xs sm:text-sm font-medium transition active:scale-95">
+                    斷線重配
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- 主內容區 -->
+    <main class="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-10 flex flex-col">
+
+        <!-- 視圖 1: 初始角色選擇畫面 -->
+        <section id="view-role" class="flex-1 flex flex-col items-center justify-center py-4 sm:py-10">
+            <div class="text-center max-w-xl mx-auto mb-8 sm:mb-12">
+                <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-500/10 border border-sky-500/20 text-sky-400 text-xs font-medium mb-4">
+                    <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                    </svg>
+                    WebRTC 點對點加密直傳 · 無容量限制
+                </div>
+                <h2 class="text-2xl sm:text-4xl font-black text-white tracking-tight mb-3">
+                    照片影片跨裝置秒傳<br class="sm:hidden">，<span class="text-transparent bg-clip-text bg-gradient-to-r from-sky-400 to-emerald-400">傳完即清空</span>
+                </h2>
+                <p class="text-slate-400 text-sm sm:text-base leading-relaxed">
+                    請選擇目前裝置的角色，透過 6 碼配對碼或掃描 QR Code 快速建立專屬加密通道。
+                </p>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6 w-full max-w-3xl">
+                <!-- 手機端 / 平板端卡片 -->
+                <button onclick="selectRole('mobile')" class="group glass-panel rounded-2xl p-6 sm:p-8 text-left border border-slate-700/60 hover:border-sky-500/60 hover:bg-slate-800/60 transition-all duration-300 active:scale-[0.98] relative overflow-hidden">
+                    <div class="absolute top-0 right-0 w-32 h-32 bg-sky-500/10 rounded-full blur-2xl -mr-10 -mt-10 group-hover:bg-sky-500/20 transition"></div>
+                    <div class="w-14 h-14 rounded-2xl bg-sky-500/15 border border-sky-500/30 flex items-center justify-center mb-5 text-sky-400 group-hover:scale-110 transition-transform">
+                        <svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" />
+                        </svg>
+                    </div>
+                    <div class="flex items-center justify-between mb-2">
+                        <h3 class="text-xl font-bold text-white">手機端 / 平板端</h3>
+                        <span class="px-2.5 py-0.5 rounded-full bg-sky-500/15 text-sky-300 text-xs font-medium">傳送 / 接收</span>
+                    </div>
+                    <p class="text-slate-400 text-sm leading-relaxed">
+                        自動生成 6 碼配對碼與 QR Code，方便電腦輸入或另一台手機/平板掃描。支援傳送後清單自動清空與原檔清理引導。
+                    </p>
+                </button>
+
+                <!-- 電腦端卡片 -->
+                <button onclick="selectRole('desktop')" class="group glass-panel rounded-2xl p-6 sm:p-8 text-left border border-slate-700/60 hover:border-emerald-500/60 hover:bg-slate-800/60 transition-all duration-300 active:scale-[0.98] relative overflow-hidden">
+                    <div class="absolute top-0 right-0 w-32 h-32 bg-emerald-500/10 rounded-full blur-2xl -mr-10 -mt-10 group-hover:bg-emerald-500/20 transition"></div>
+                    <div class="w-14 h-14 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center mb-5 text-emerald-400 group-hover:scale-110 transition-transform">
+                        <svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+                        </svg>
+                    </div>
+                    <div class="flex items-center justify-between mb-2">
+                        <h3 class="text-xl font-bold text-white">電腦端</h3>
+                        <span class="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 text-xs font-medium">主要接收端</span>
+                    </div>
+                    <p class="text-slate-400 text-sm leading-relaxed">
+                        輸入手機上顯示的 6 碼配對碼即可連線，支援即時接收高畫質照片與影片，並可單張下載或一鍵全部打包儲存。
+                    </p>
+                </button>
+            </div>
+        </section>
+
+        <!-- 視圖 2: 配對與連線畫面 -->
+        <section id="view-pairing" class="hidden flex-1 flex flex-col items-center justify-center py-4">
+            <div class="w-full max-w-lg glass-panel rounded-3xl p-6 sm:p-8 border border-slate-700/70 shadow-2xl">
+                <!-- 返回按鈕與角色標題 -->
+                <div class="flex items-center justify-between mb-6">
+                    <button onclick="disconnectAndReset()" class="flex items-center gap-1.5 text-slate-400 hover:text-white text-sm transition">
+                        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
+                        </svg>
+                        重選角色
+                    </button>
+                    <span id="pairing-role-label" class="px-3 py-1 rounded-full bg-sky-500/15 text-sky-400 text-xs font-medium">手機 / 平板端</span>
+                </div>
+
+                <!-- 手機/平板端：模式切換 Tabs -->
+                <div id="mobile-mode-tabs" class="hidden grid grid-cols-2 gap-1.5 p-1 bg-slate-900/90 rounded-xl mb-6 border border-slate-800">
+                    <button id="tab-show-code" onclick="switchPairingTab('show')" class="py-2 text-sm font-medium rounded-lg bg-sky-500 text-white shadow transition">
+                        顯示我的配對碼
+                    </button>
+                    <button id="tab-input-code" onclick="switchPairingTab('input')" class="py-2 text-sm font-medium rounded-lg text-slate-400 hover:text-white transition">
+                        輸入對方配對碼
+                    </button>
+                </div>
+
+                <!-- 子面板 A: 顯示我的 6 碼配對碼與 QR Code -->
+                <div id="panel-show-code" class="hidden text-center">
+                    <p class="text-slate-400 text-sm mb-4">請在電腦端輸入下方 6 碼配對碼，或使用另一台手機/平板掃描 QR Code：</p>
+                    
+                    <!-- 6碼顯示區 -->
+                    <div class="bg-slate-950/80 border border-slate-800 rounded-2xl py-5 px-4 mb-5 relative group">
+                        <div id="my-pairing-code" class="font-mono text-4xl sm:text-5xl font-bold tracking-[0.2em] text-sky-400 select-all">--- - ---</div>
+                        <button onclick="copyPairingCode()" class="mt-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium transition">
+                            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                            </svg>
+                            <span id="copy-btn-text">複製代碼</span>
+                        </button>
+                    </div>
+
+                    <!-- QR Code 容器 -->
+                    <div class="bg-white p-3.5 rounded-2xl inline-block shadow-lg mb-4">
+                        <div id="qrcode-container" class="w-44 h-44 flex items-center justify-center"></div>
+                    </div>
+
+                    <div class="flex items-center justify-center gap-2 text-xs text-slate-400 mt-1">
+                        <span class="w-2 h-2 rounded-full bg-amber-400 status-ping"></span>
+                        <span>等待對方連線中...</span>
+                    </div>
+                </div>
+
+                <!-- 子面板 B: 輸入對方程式碼 -->
+                <div id="panel-input-code" class="hidden text-center">
+                    <div class="w-14 h-14 mx-auto rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 mb-4">
+                        <svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+                        </svg>
+                    </div>
+                    <h3 class="text-lg font-bold text-white mb-2">輸入配對程式碼</h3>
+                    <p class="text-slate-400 text-sm mb-6">請輸入對方裝置畫面上顯示的 6 位數代碼</p>
+
+                    <form onsubmit="handleConnectSubmit(event)" class="space-y-4">
+                        <input id="input-target-code" type="text" inputmode="numeric" maxlength="7" placeholder="例如：482910" autocomplete="off"
+                            class="w-full text-center font-mono text-3xl sm:text-4xl font-bold tracking-[0.25em] py-4 px-4 rounded-2xl bg-slate-950 border border-slate-700 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 text-white placeholder-slate-700 outline-none transition">
+                        
+                        <button id="btn-connect" type="submit" class="w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-sky-500 to-emerald-500 hover:from-sky-400 hover:to-emerald-400 text-white font-bold text-base shadow-lg shadow-emerald-500/20 transition active:scale-[0.98] flex items-center justify-center gap-2">
+                            <span>建立連線</span>
+                            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M14 5l7 7m0 0l-7 7m7-7H3" />
+                            </svg>
+                        </button>
+                    </form>
+                </div>
+
+                <!-- 連線通道提示 -->
+                <div class="mt-6 pt-4 border-t border-slate-800/80 flex items-center justify-center gap-2 text-xs text-slate-500">
+                    <svg class="w-3.5 h-3.5 text-emerald-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+                    </svg>
+                    <span id="connection-mode-hint">支援跨裝置 WebRTC 直傳與同瀏覽器多分頁測試</span>
+                </div>
+            </div>
+        </section>
+
+        <!-- 視圖 3: 傳輸工作區 (已連線) -->
+        <section id="view-workspace" class="hidden flex-1 flex flex-col gap-6">
+            <!-- 連線成功資訊橫幅 -->
+            <div class="glass-panel rounded-2xl p-4 sm:px-6 flex flex-wrap items-center justify-between gap-4 border border-emerald-500/30 bg-emerald-500/5">
+                <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-xl bg-emerald-500/20 flex items-center justify-center text-emerald-400">
+                        <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                        </svg>
+                    </div>
+                    <div>
+                        <div class="text-sm font-bold text-white flex items-center gap-2">
+                            加密通道已建立
+                            <span id="workspace-code-badge" class="font-mono text-xs px-2 py-0.5 rounded bg-slate-800 text-emerald-400">#------</span>
+                        </div>
+                        <div id="workspace-channel-info" class="text-xs text-slate-400">點對點直接傳輸，不經過第三方儲存伺服器</div>
+                    </div>
+                </div>
+                <div class="flex items-center gap-2">
+                    <span id="transfer-speed-badge" class="hidden font-mono text-xs px-3 py-1.5 rounded-full bg-sky-500/15 text-sky-400 border border-sky-500/30">
+                        0 MB/s
+                    </span>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <!-- 左欄：傳送區 (選擇與發送照片/影片) -->
+                <div class="glass-panel rounded-2xl p-5 sm:p-6 flex flex-col border border-slate-700/60">
+                    <div class="flex items-center justify-between mb-4">
+                        <h3 class="text-lg font-bold text-white flex items-center gap-2">
+                            <svg class="w-5 h-5 text-sky-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+                            </svg>
+                            傳送照片與影片
+                        </h3>
+                        <span id="send-queue-count" class="text-xs text-slate-400">待傳送: 0</span>
+                    </div>
+
+                    <!-- 檔案選擇拖曳區 -->
+                    <label class="cursor-pointer group flex flex-col items-center justify-center border-2 border-dashed border-slate-700 hover:border-sky-500/70 rounded-2xl p-6 sm:p-8 bg-slate-900/50 hover:bg-sky-500/5 transition mb-4">
+                        <input id="file-input" type="file" accept="image/*,video/*" multiple class="hidden" onchange="handleFileSelect(event)">
+                        <div class="w-12 h-12 rounded-xl bg-sky-500/15 text-sky-400 flex items-center justify-center mb-3 group-hover:scale-110 transition-transform">
+                            <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+                            </svg>
+                        </div>
+                        <span class="text-sm font-bold text-white mb-1">點擊選取照片或影片</span>
+                        <span class="text-xs text-slate-400">支援多選 (JPG, PNG, HEIC, MP4, MOV...)</span>
+                    </label>
+
+                    <!-- 待傳送清單 -->
+                    <div id="send-queue-list" class="flex-1 space-y-2.5 max-h-72 overflow-y-auto pr-1 mb-4">
+                        <div id="send-empty-state" class="text-center py-8 text-slate-500 text-sm">
+                            尚未選取任何檔案
+                        </div>
+                    </div>
+
+                    <!-- 已清空紀錄提示 -->
+                    <div id="cleared-log-banner" class="hidden mb-4 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-between gap-2">
+                        <div class="flex items-center gap-2 text-xs text-emerald-300">
+                            <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                            </svg>
+                            <span>已安全傳輸並自清單清除：<strong id="cleared-count-num">0</strong> 個檔案</span>
+                        </div>
+                        <button onclick="openCleanupModal()" class="text-xs font-bold text-emerald-400 hover:underline shrink-0">
+                            清理手機原檔 →
+                        </button>
+                    </div>
+
+                    <!-- 開始傳送按鈕 -->
+                    <button id="btn-start-send" onclick="startSendingQueue()" disabled class="w-full py-3.5 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:bg-slate-800 disabled:text-slate-500 text-white font-bold text-sm transition active:scale-[0.98] flex items-center justify-center gap-2">
+                        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
+                        </svg>
+                        <span>開始傳送並清空佇列</span>
+                    </button>
+                </div>
+
+                <!-- 右欄：接收區 -->
+                <div class="glass-panel rounded-2xl p-5 sm:p-6 flex flex-col border border-slate-700/60">
+                    <div class="flex items-center justify-between mb-4">
+                        <h3 class="text-lg font-bold text-white flex items-center gap-2">
+                            <svg class="w-5 h-5 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                            </svg>
+                            已接收的檔案
+                        </h3>
+                        <button id="btn-download-all" onclick="downloadAllReceived()" class="hidden px-3 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-400 text-xs font-bold transition">
+                            一鍵全部下載 (<span id="received-count-num">0</span>)
+                        </button>
+                    </div>
+
+                    <!-- 即時接收進度條 (隱藏預設) -->
+                    <div id="receive-progress-card" class="hidden mb-4 p-3.5 rounded-xl bg-slate-900 border border-sky-500/30">
+                        <div class="flex items-center justify-between text-xs mb-1.5">
+                            <span id="receive-progress-name" class="text-white font-medium truncate max-w-[70%]">接收中...</span>
+                            <span id="receive-progress-pct" class="font-mono text-sky-400">0%</span>
+                        </div>
+                        <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+                            <div id="receive-progress-bar" class="h-full bg-gradient-to-r from-sky-500 to-emerald-400 transition-all duration-150" style="width: 0%"></div>
+                        </div>
+                    </div>
+
+                    <!-- 接收檔案清單 -->
+                    <div id="received-list" class="flex-1 space-y-3 max-h-96 overflow-y-auto pr-1">
+                        <div id="receive-empty-state" class="h-full min-h-[200px] flex flex-col items-center justify-center text-slate-500 text-sm">
+                            <svg class="w-10 h-10 mb-2 opacity-40" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4" />
+                            </svg>
+                            等待對方傳送照片或影片...
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- 頁尾說明 -->
+    <footer class="py-5 text-center border-t border-slate-800/60 mt-auto">
+        <p class="text-xs text-slate-500 flex items-center justify-center gap-1.5 px-4">
+            <svg class="w-3.5 h-3.5 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+            </svg>
+            透過點對點加密傳輸，檔案不經過第三方伺服器
+        </p>
+    </footer>
+
+    <!-- Toast 通知訊息容器 -->
+    <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-xs w-full pointer-events-none px-4 sm:px-0"></div>
+
+    <!-- 傳送完成！前往清理原檔 彈窗 Modal -->
+    <div id="cleanup-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+        <div class="glass-panel border border-emerald-500/40 rounded-3xl max-w-md w-full p-6 sm:p-7 shadow-2xl relative animate-in fade-in zoom-in duration-200">
+            <div class="w-14 h-14 mx-auto rounded-2xl bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-400 mb-4">
+                <svg class="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                </svg>
+            </div>
+            <h3 class="text-xl font-black text-center text-white mb-2">傳送完成！前往清理原檔</h3>
+            <p class="text-xs sm:text-sm text-slate-300 text-center leading-relaxed mb-5">
+                檔案已成功傳送至對方裝置，並已<strong class="text-emerald-400">自動從本網站佇列清除</strong>。<br>
+                因瀏覽器安全沙盒限制，網頁無法直接刪除手機相簿原檔，請在確認對方已儲存後，依照以下步驟快速清理：
+            </p>
+
+            <!-- 裝置系統切換 Tabs -->
+            <div class="grid grid-cols-2 gap-1.5 p-1 bg-slate-900 rounded-xl mb-4 border border-slate-800">
+                <button id="guide-tab-ios" onclick="switchGuideTab('ios')" class="py-1.5 text-xs font-bold rounded-lg bg-sky-500 text-white transition">iOS (iPhone/iPad)</button>
+                <button id="guide-tab-android" onclick="switchGuideTab('android')" class="py-1.5 text-xs font-bold rounded-lg text-slate-400 hover:text-white transition">Android 相簿</button>
+            </div>
+
+            <!-- iOS 步驟 -->
+            <ol id="guide-ios" class="space-y-2.5 text-xs sm:text-sm text-slate-300 bg-slate-900/70 p-4 rounded-xl border border-slate-800 mb-5">
+                <li class="flex gap-2.5">
+                    <span class="w-5 h-5 rounded-full bg-sky-500/20 text-sky-400 font-bold text-xs flex items-center justify-center shrink-0">1</span>
+                    <span>開啟 iPhone 的 <strong>「照片」App</strong>。</span>
+                </li>
+                <li class="flex gap-2.5">
+                    <span class="w-5 h-5 rounded-full bg-sky-500/20 text-sky-400 font-bold text-xs flex items-center justify-center shrink-0">2</span>
+                    <span>點擊右上角 <strong>「選取」</strong>，滑動勾選剛剛傳送的照片與影片。</span>
+                </li>
+                <li class="flex gap-2.5">
+                    <span class="w-5 h-5 rounded-full bg-sky-500/20 text-sky-400 font-bold text-xs flex items-center justify-center shrink-0">3</span>
+                    <span>點擊右下角 <strong>垃圾桶圖示</strong> 刪除，並可至「最近刪除」徹底清空空間。</span>
+                </li>
+            </ol>
+
+            <!-- Android 步驟 -->
+            <ol id="guide-android" class="hidden space-y-2.5 text-xs sm:text-sm text-slate-300 bg-slate-900/70 p-4 rounded-xl border border-slate-800 mb-5">
+                <li class="flex gap-2.5">
+                    <span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-400 font-bold text-xs flex items-center justify-center shrink-0">1</span>
+                    <span>開啟 <strong>Google 相簿</strong> 或手機內建相簿。</span>
+                </li>
+                <li class="flex gap-2.5">
+                    <span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-400 font-bold text-xs flex items-center justify-center shrink-0">2</span>
+                    <span>長按第一張剛傳送的照片，滑動選取其餘項目。</span>
+                </li>
+                <li class="flex gap-2.5">
+                    <span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-400 font-bold text-xs flex items-center justify-center shrink-0">3</span>
+                    <span>點擊 <strong>「移至垃圾桶」</strong> 或「刪除」即可釋放手機空間。</span>
+                </li>
+            </ol>
+
+            <button onclick="closeCleanupModal()" class="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition active:scale-[0.98]">
+                我知道了，繼續使用
+            </button>
+        </div>
+    </div>
+
+    <script>
+        /* ============================
+           全域狀態管理
+        ============================ */
+        const PEER_PREFIX = 'dropclear-p2p-';
+        const CHUNK_SIZE = 64 * 1024; // 64KB 分片傳輸確保穩定性
+
+        let currentRole = null; // 'mobile' | 'desktop'
+        let myCode = '';
+        let activeCode = '';
+        let peer = null;
+        let conn = null;
+        let bc = null; // BroadcastChannel 作為同瀏覽器多分頁測試備援
+        let connectionType = null; // 'webrtc' | 'broadcast'
+
+        let sendQueue = []; // { id, file, previewUrl, status, progress }
+        let clearedCount = 0;
+        let receivedFiles = []; // { id, name, type, size, blob, url }
+        let incomingBuffer = {}; // fileId -> { meta, chunks, receivedBytes, startTime }
+
+        /* ============================
+           工具函式
+        ============================ */
+        function generate6DigitCode() {
+            return Math.floor(100000 + Math.random() * 900000).toString();
+        }
+
+        function formatCodeDisplay(code) {
+            if (!code || code.length !== 6) return code;
+            return `${code.slice(0, 3)} - ${code.slice(3)}`;
+        }
+
+        function formatBytes(bytes) {
+            if (bytes === 0) return '0 B';
+            const k = 1024;
+            const sizes = ['B', 'KB', 'MB', 'GB'];
+            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+        }
+
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const colors = {
+                info: 'bg-slate-800 border-slate-700 text-slate-100',
+                success: 'bg-emerald-950/90 border-emerald-500/50 text-emerald-200',
+                error: 'bg-rose-950/90 border-rose-500/50 text-rose-200',
+                warning: 'bg-amber-950/90 border-amber-500/50 text-amber-200'
+            };
+            const el = document.createElement('div');
+            el.className = `pointer-events-auto px-4 py-3 rounded-xl border shadow-lg text-xs sm:text-sm font-medium transition-all duration-300 translate-y-2 opacity-0 ${colors[type] || colors.info}`;
+            el.textContent = message;
+            container.appendChild(el);
+            requestAnimationFrame(() => {
+                el.classList.remove('translate-y-2', 'opacity-0');
+            });
+            setTimeout(() => {
+                el.classList.add('opacity-0', 'translate-y-2');
+                setTimeout(() => el.remove(), 300);
+            }, 3500);
+        }
+
+        function updateStatus(state, text) {
+            const dot = document.getElementById('status-dot');
+            const label = document.getElementById('status-text');
+            const btnDisconnect = document.getElementById('btn-disconnect');
+
+            label.textContent = text;
+            dot.className = 'w-2 h-2 rounded-full';
+
+            if (state === 'disconnected') {
+                dot.classList.add('bg-slate-500');
+                btnDisconnect.classList.add('hidden');
+            } else if (state === 'pairing') {
+                dot.classList.add('bg-amber-400', 'status-ping');
+                btnDisconnect.classList.remove('hidden');
+            } else if (state === 'connected') {
+                dot.classList.add('bg-emerald-400');
+                btnDisconnect.classList.remove('hidden');
+            }
+        }
+
+        function showView(viewId) {
+            ['view-role', 'view-pairing', 'view-workspace'].forEach(id => {
+                document.getElementById(id).classList.toggle('hidden', id !== viewId);
+            });
+        }
+
+        /* ============================
+           角色選擇與配對流程
+        ============================ */
+        function selectRole(role) {
+            currentRole = role;
+            showView('view-pairing');
+
+            const roleLabel = document.getElementById('pairing-role-label');
+            const mobileTabs = document.getElementById('mobile-mode-tabs');
+
+            if (role === 'mobile') {
+                roleLabel.textContent = '手機 / 平板端';
+                roleLabel.className = 'px-3 py-1 rounded-full bg-sky-500/15 text-sky-400 text-xs font-medium';
+                mobileTabs.classList.remove('hidden');
+                switchPairingTab('show');
+                initHostMode();
+            } else {
+                roleLabel.textContent = '電腦端 (接收端)';
+                roleLabel.className = 'px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-400 text-xs font-medium';
+                mobileTabs.classList.add('hidden');
+                document.getElementById('panel-show-code').classList.add('hidden');
+                document.getElementById('panel-input-code').classList.remove('hidden');
+                updateStatus('pairing', '等待輸入配對碼');
+                setTimeout(() => document.getElementById('input-target-code').focus(), 100);
+            }
+        }
+
+        function switchPairingTab(tab) {
+            const btnShow = document.getElementById('tab-show-code');
+            const btnInput = document.getElementById('tab-input-code');
+            const panelShow = document.getElementById('panel-show-code');
+            const panelInput = document.getElementById('panel-input-code');
+
+            if (tab === 'show') {
+                btnShow.className = 'py-2 text-sm font-medium rounded-lg bg-sky-500 text-white shadow transition';
+                btnInput.className = 'py-2 text-sm font-medium rounded-lg text-slate-400 hover:text-white transition';
+                panelShow.classList.remove('hidden');
+                panelInput.classList.add('hidden');
+                if (!myCode) initHostMode();
+            } else {
+                btnInput.className = 'py-2 text-sm font-medium rounded-lg bg-emerald-500 text-white shadow transition';
+                btnShow.className = 'py-2 text-sm font-medium rounded-lg text-slate-400 hover:text-white transition';
+                panelInput.classList.remove('hidden');
+                panelShow.classList.add('hidden');
+                setTimeout(() => document.getElementById('input-target-code').focus(), 100);
+            }
+        }
+
+        function copyPairingCode() {
+            if (!myCode) return;
+            const textarea = document.createElement('textarea');
+            textarea.value = myCode;
+            document.body.appendChild(textarea);
+            textarea.select();
+            document.execCommand('copy');
+            document.body.removeChild(textarea);
+            const btnText = document.getElementById('copy-btn-text');
+            btnText.textContent = '已複製！';
+            showToast(`已複製配對碼：${myCode}`, 'success');
+            setTimeout(() => btnText.textContent = '複製代碼', 2000);
+        }
+
+        /* ============================
+           Host (等待連線端) 初始化
+        ============================ */
+        function initHostMode() {
+            cleanupConnections();
+            myCode = generate6DigitCode();
+            activeCode = myCode;
+            document.getElementById('my-pairing-code').textContent = formatCodeDisplay(myCode);
+            updateStatus('pairing', '等待配對中...');
+
+            // 產生 QR Code (包含目前網址與 ?code=xxxxxx 參數)
+            const qrContainer = document.getElementById('qrcode-container');
+            qrContainer.innerHTML = '';
+            const joinUrl = `${window.location.origin}${window.location.pathname}?code=${myCode}`;
+            try {
+                new QRCode(qrContainer, {
+                    text: joinUrl,
+                    width: 176,
+                    height: 176,
+                    colorDark: '#0f172a',
+                    colorLight: '#ffffff',
+                    correctLevel: QRCode.CorrectLevel.M
+                });
+            } catch (e) {
+                qrContainer.innerHTML = '<div class="text-xs text-slate-500 p-4">QR Code 產生失敗，請使用 6 碼代碼連線</div>';
+            }
+
+            // 1. 啟動 BroadcastChannel (同瀏覽器分頁備援)
+            try {
+                bc = new BroadcastChannel(`dropclear-${myCode}`);
+                bc.onmessage = (event) => {
+                    if (event.data && event.data.type === 'bc-join') {
+                        connectionType = 'broadcast';
+                        bc.postMessage({ type: 'bc-accept' });
+                        onConnected('同瀏覽器多分頁模式');
+                    } else if (event.data) {
+                        handleIncomingMessage(event.data);
+                    }
+                };
+            } catch (e) {
+                console.warn('BroadcastChannel 不可用', e);
+            }
+
+            // 2. 啟動 PeerJS (跨裝置 WebRTC)
+            try {
+                peer = new Peer(PEER_PREFIX + myCode);
+                peer.on('open', () => {
+                    console.log('PeerJS Host ready:', PEER_PREFIX + myCode);
+                });
+                peer.on('connection', (incomingConn) => {
+                    if (conn) incomingConn.close();
+                    conn = incomingConn;
+                    connectionType = 'webrtc';
+                    setupPeerConnection(conn);
+                });
+                peer.on('error', (err) => {
+                    console.warn('PeerJS Error:', err);
+                    if (err.type === 'unavailable-id') {
+                        initHostMode(); // 代碼撞號則重產
+                    }
+                });
+            } catch (e) {
+                console.warn('PeerJS 初始化失敗，將依賴 BroadcastChannel', e);
+            }
+        }
+
+        /* ============================
+           Client (主動輸入配對碼端)
+        ============================ */
+        function handleConnectSubmit(e) {
+            e.preventDefault();
+            const raw = document.getElementById('input-target-code').value.replace(/\D/g, '');
+            if (raw.length !== 6) {
+                showToast('請輸入完整的 6 位數配對碼', 'warning');
+                return;
+            }
+            connectToTarget(raw);
+        }
+
+        function connectToTarget(targetCode) {
+            cleanupConnections();
+            activeCode = targetCode;
+            updateStatus('pairing', '連線中...');
+            const btn = document.getElementById('btn-connect');
+            btn.disabled = true;
+            btn.innerHTML = '<span>建立加密通道中...</span>';
+
+            let isConnected = false;
+
+            // 1. 先嘗試 BroadcastChannel (同瀏覽器多分頁即時配對)
+            try {
+                bc = new BroadcastChannel(`dropclear-${targetCode}`);
+                bc.onmessage = (event) => {
+                    if (event.data && event.data.type === 'bc-accept' && !isConnected) {
+                        isConnected = true;
+                        connectionType = 'broadcast';
+                        resetConnectButton();
+                        onConnected('同瀏覽器多分頁模式');
+                    } else if (event.data) {
+                        handleIncomingMessage(event.data);
+                    }
+                };
+                bc.postMessage({ type: 'bc-join' });
+            } catch (e) {
+                console.warn('BroadcastChannel 不可用', e);
+            }
+
+            // 2. 同時嘗試 PeerJS (跨裝置 WebRTC)
+            try {
+                peer = new Peer();
+                peer.on('open', () => {
+                    const outConn = peer.connect(PEER_PREFIX + targetCode, { reliable: true });
+                    conn = outConn;
+                    outConn.on('open', () => {
+                        if (!isConnected) {
+                            isConnected = true;
+                            connectionType = 'webrtc';
+                            resetConnectButton();
+                            setupPeerConnection(outConn);
+                        }
+                    });
+                    outConn.on('error', () => {
+                        if (!isConnected) {
+                            showToast('找不到該配對碼，請確認對方畫面已開啟', 'error');
+                            resetConnectButton();
+                            updateStatus('disconnected', '連線失敗');
+                        }
+                    });
+                });
+                peer.on('error', (err) => {
+                    console.warn('PeerJS Client Error:', err);
+                    if (!isConnected) {
+                        setTimeout(() => {
+                            if (!isConnected) {
+                                resetConnectButton();
+                                showToast('連線逾時，請確認配對碼與網路狀態', 'error');
+                                updateStatus('disconnected', '未連線');
+                            }
+                        }, 1500);
+                    }
+                });
+            } catch (e) {
+                if (!isConnected) {
+                    resetConnectButton();
+                    showToast('無法建立點對點連線', 'error');
+                }
+            }
+        }
+
+        function resetConnectButton() {
+            const btn = document.getElementById('btn-connect');
+            if (!btn) return;
+            btn.disabled = false;
+            btn.innerHTML = '<span>建立連線</span><svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M14 5l7 7m0 0l-7 7m7-7H3" /></svg>';
+        }
+
+        function setupPeerConnection(c) {
+            c.on('data', (data) => handleIncomingMessage(data));
+            c.on('close', () => {
+                showToast('對方已中斷連線', 'warning');
+                disconnectAndReset();
+            });
+            onConnected('WebRTC 點對點加密直傳');
+        }
+
+        function onConnected(channelInfo) {
+            updateStatus('connected', '已連線');
+            document.getElementById('workspace-code-badge').textContent = `#${activeCode}`;
+            document.getElementById('workspace-channel-info').textContent = channelInfo;
+            showView('view-workspace');
+            showToast('配對成功！可以開始互傳照片與影片', 'success');
+        }
+
+        function sendPayload(payload) {
+            if (connectionType === 'webrtc' && conn && conn.open) {
+                conn.send(payload);
+            } else if (connectionType === 'broadcast' && bc) {
+                bc.postMessage(payload);
+            }
+        }
+
+        function cleanupConnections() {
+            if (conn) { try { conn.close(); } catch(e){} conn = null; }
+            if (peer) { try { peer.destroy(); } catch(e){} peer = null; }
+            if (bc) { try { bc.close(); } catch(e){} bc = null; }
+            connectionType = null;
+        }
+
+        function confirmResetToHome() {
+            if (connectionType) {
+                disconnectAndReset();
+            } else {
+                showView('view-role');
+            }
+        }
+
+        function disconnectAndReset() {
+            cleanupConnections();
+            currentRole = null;
+            myCode = '';
+            activeCode = '';
+            sendQueue = [];
+            renderSendQueue();
+            updateStatus('disconnected', '未連線');
+            showView('view-role');
+        }
+
+        /* ============================
+           檔案選取與傳送佇列
+        ============================ */
+        function handleFileSelect(event) {
+            const files = Array.from(event.target.files || []);
+            if (!files.length) return;
+
+            files.forEach(file => {
+                const id = 'f-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
+                const previewUrl = file.type.startsWith('image/') || file.type.startsWith('video/')
+                    ? URL.createObjectURL(file) : null;
+                sendQueue.push({
+                    id,
+                    file,
+                    previewUrl,
+                    status: 'ready', // ready | sending | done
+                    progress: 0
+                });
+            });
+
+            event.target.value = ''; // 允許重複選取同檔
+            renderSendQueue();
+        }
+
+        function removeQueueItem(id) {
+            const idx = sendQueue.findIndex(item => item.id === id);
+            if (idx !== -1) {
+                if (sendQueue[idx].previewUrl) URL.revokeObjectURL(sendQueue[idx].previewUrl);
+                sendQueue.splice(idx, 1);
+                renderSendQueue();
+            }
+        }
+
+        function renderSendQueue() {
+            const list = document.getElementById('send-queue-list');
+            const countEl = document.getElementById('send-queue-count');
+            const btnSend = document.getElementById('btn-start-send');
+
+            countEl.textContent = `待傳送: ${sendQueue.length}`;
+            btnSend.disabled = sendQueue.length === 0 || sendQueue.some(i => i.status === 'sending');
+
+            if (sendQueue.length === 0) {
+                list.innerHTML = `<div id="send-empty-state" class="text-center py-8 text-slate-500 text-sm">尚未選取任何檔案</div>`;
+                return;
+            }
+
+            list.innerHTML = sendQueue.map(item => {
+                const isVideo = item.file.type.startsWith('video/');
+                const thumb = item.previewUrl
+                    ? (isVideo
+                        ? `<video src="${item.previewUrl}" class="w-12 h-12 rounded-lg object-cover bg-slate-800 shrink-0"></video>`
+                        : `<img src="${item.previewUrl}" class="w-12 h-12 rounded-lg object-cover bg-slate-800 shrink-0" alt="">`)
+                    : `<div class="w-12 h-12 rounded-lg bg-slate-800 flex items-center justify-center text-slate-400 text-xs shrink-0">FILE</div>`;
+
+                return `
+                <div class="p-2.5 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center gap-3">
+                    ${thumb}
+                    <div class="flex-1 min-w-0">
+                        <div class="text-xs sm:text-sm font-medium text-white truncate">${item.file.name}</div>
+                        <div class="flex items-center justify-between text-[11px] text-slate-400 mt-0.5">
+                            <span>${formatBytes(item.file.size)}</span>
+                            <span class="${item.status === 'sending' ? 'text-sky-400' : 'text-slate-400'}">
+                                ${item.status === 'sending' ? `傳輸中 ${item.progress}%` : '待傳送'}
+                            </span>
+                        </div>
+                        ${item.status === 'sending' ? `
+                        <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden mt-1.5">
+                            <div class="h-full bg-sky-500 transition-all duration-100" style="width:${item.progress}%"></div>
+                        </div>` : ''}
+                    </div>
+                    ${item.status === 'ready' ? `
+                    <button onclick="removeQueueItem('${item.id}')" class="p-1.5 text-slate-500 hover:text-rose-400 transition" title="移除">
+                        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                        </svg>
+                    </button>` : ''}
+                </div>`;
+            }).join('');
+        }
+
+        async function startSendingQueue() {
+            if (sendQueue.length === 0) return;
+            const speedBadge = document.getElementById('transfer-speed-badge');
+            speedBadge.classList.remove('hidden');
+
+            let sentCountInBatch = 0;
+
+            while (sendQueue.length > 0) {
+                const item = sendQueue[0];
+                item.status = 'sending';
+                renderSendQueue();
+
+                try {
+                    const arrayBuffer = await item.file.arrayBuffer();
+                    const totalBytes = arrayBuffer.byteLength;
+                    const startTime = Date.now();
+
+                    // 發送檔案中繼資料
+                    sendPayload({
+                        type: 'file-start',
+                        id: item.id,
+                        name: item.file.name,
+                        mimeType: item.file.type || 'application/octet-stream',
+                        size: totalBytes
+                    });
+
+                    // 分片傳輸
+                    let offset = 0;
+                    while (offset < totalBytes) {
+                        const end = Math.min(offset + CHUNK_SIZE, totalBytes);
+                        const chunk = arrayBuffer.slice(offset, end);
+                        sendPayload({
+                            type: 'file-chunk',
+                            id: item.id,
+                            chunk: chunk
+                        });
+                        offset = end;
+
+                        // 更新進度與速度
+                        item.progress = Math.min(100, Math.round((offset / totalBytes) * 100));
+                        const elapsedSec = Math.max(0.1, (Date.now() - startTime) / 1000);
+                        const speedMBps = (offset / (1024 * 1024) / elapsedSec).toFixed(2);
+                        speedBadge.textContent = `${speedMBps} MB/s`;
+                        renderSendQueue();
+
+                        // 略微讓出主執行緒避免 UI 卡頓
+                        await new Promise(r => setTimeout(r, 5));
+                    }
+
+                    // 通知傳輸完成
+                    sendPayload({
+                        type: 'file-end',
+                        id: item.id
+                    });
+
+                    // 安全傳輸後自動從佇列移除並清空
+                    if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+                    sendQueue.shift();
+                    clearedCount++;
+                    sentCountInBatch++;
+                    renderSendQueue();
+
+                } catch (err) {
+                    console.error('傳送失敗:', err);
+                    showToast(`傳送 ${item.file.name} 失敗`, 'error');
+                    item.status = 'ready';
+                    renderSendQueue();
+                    break;
+                }
+            }
+
+            speedBadge.classList.add('hidden');
+
+            if (sentCountInBatch > 0) {
+                document.getElementById('cleared-count-num').textContent = clearedCount;
+                document.getElementById('cleared-log-banner').classList.remove('hidden');
+                showToast(`已安全傳輸 ${sentCountInBatch} 個檔案並自清單清除！`, 'success');
+                openCleanupModal();
+            }
+        }
+
+        /* ============================
+           檔案接收與下載
+        ============================ */
+        function handleIncomingMessage(data) {
+            if (!data || !data.type) return;
+
+            if (data.type === 'file-start') {
+                incomingBuffer[data.id] = {
+                    meta: data,
+                    chunks: [],
+                    receivedBytes: 0,
+                    startTime: Date.now()
+                };
+                const card = document.getElementById('receive-progress-card');
+                card.classList.remove('hidden');
+                document.getElementById('receive-progress-name').textContent = `接收中：${data.name}`;
+                document.getElementById('receive-progress-pct').textContent = '0%';
+                document.getElementById('receive-progress-bar').style.width = '0%';
+            } else if (data.type === 'file-chunk') {
+                const entry = incomingBuffer[data.id];
+                if (!entry) return;
+                entry.chunks.push(data.chunk);
+                entry.receivedBytes += data.chunk.byteLength || data.chunk.length || 0;
+                const pct = Math.min(100, Math.round((entry.receivedBytes / entry.meta.size) * 100));
+                document.getElementById('receive-progress-pct').textContent = `${pct}%`;
+                document.getElementById('receive-progress-bar').style.width = `${pct}%`;
+            } else if (data.type === 'file-end') {
+                const entry = incomingBuffer[data.id];
+                if (!entry) return;
+                const blob = new Blob(entry.chunks, { type: entry.meta.mimeType });
+                const url = URL.createObjectURL(blob);
+                receivedFiles.unshift({
+                    id: data.id,
+                    name: entry.meta.name,
+                    type: entry.meta.mimeType,
+                    size: entry.meta.size,
+                    blob,
+                    url
+                });
+                delete incomingBuffer[data.id];
+                document.getElementById('receive-progress-card').classList.add('hidden');
+                renderReceivedList();
+                showToast(`已收到：${entry.meta.name}`, 'success');
+            }
+        }
+
+        function renderReceivedList() {
+            const container = document.getElementById('received-list');
+            const btnAll = document.getElementById('btn-download-all');
+            const countNum = document.getElementById('received-count-num');
+
+            countNum.textContent = receivedFiles.length;
+            btnAll.classList.toggle('hidden', receivedFiles.length === 0);
+
+            if (receivedFiles.length === 0) return;
+
+            container.innerHTML = receivedFiles.map(file => {
+                const isVideo = file.type.startsWith('video/');
+                const mediaPreview = isVideo
+                    ? `<video src="${file.url}" class="w-16 h-16 rounded-xl object-cover bg-slate-800 shrink-0" controls></video>`
+                    : `<img src="${file.url}" class="w-16 h-16 rounded-xl object-cover bg-slate-800 shrink-0 cursor-pointer" alt="${file.name}" onclick="window.open('${file.url}', '_blank')">`;
+
+                return `
+                <div class="p-3 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center gap-3.5 hover:border-slate-700 transition">
+                    ${mediaPreview}
+                    <div class="flex-1 min-w-0">
+                        <div class="text-sm font-medium text-white truncate">${file.name}</div>
+                        <div class="text-xs text-slate-400 mt-0.5">${formatBytes(file.size)} · <span class="text-emerald-400">已接收</span></div>
+                    </div>
+                    <a href="${file.url}" download="${file.name}" class="px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-400 text-xs font-bold shrink-0 transition active:scale-95">
+                        下載
+                    </a>
+                </div>`;
+            }).join('');
+        }
+
+        function downloadAllReceived() {
+            receivedFiles.forEach((file, index) => {
+                setTimeout(() => {
+                    const a = document.createElement('a');
+                    a.href = file.url;
+                    a.download = file.name;
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                }, index * 250);
+            });
+            showToast(`正在下載全部 ${receivedFiles.length} 個檔案...`, 'info');
+        }
+
+        /* ============================
+           清理原檔引導彈窗控制
+        ============================ */
+        function openCleanupModal() {
+            document.getElementById('cleanup-modal').classList.remove('hidden');
+        }
+
+        function closeCleanupModal() {
+            document.getElementById('cleanup-modal').classList.add('hidden');
+        }
+
+        function switchGuideTab(os) {
+            const tabIos = document.getElementById('guide-tab-ios');
+            const tabAndroid = document.getElementById('guide-tab-android');
+            const guideIos = document.getElementById('guide-ios');
+            const guideAndroid = document.getElementById('guide-android');
+
+            if (os === 'ios') {
+                tabIos.className = 'py-1.5 text-xs font-bold rounded-lg bg-sky-500 text-white transition';
+                tabAndroid.className = 'py-1.5 text-xs font-bold rounded-lg text-slate-400 hover:text-white transition';
+                guideIos.classList.remove('hidden');
+                guideAndroid.classList.add('hidden');
+            } else {
+                tabAndroid.className = 'py-1.5 text-xs font-bold rounded-lg bg-emerald-500 text-white transition';
+                tabIos.className = 'py-1.5 text-xs font-bold rounded-lg text-slate-400 hover:text-white transition';
+                guideAndroid.classList.remove('hidden');
+                guideIos.classList.add('hidden');
+            }
+        }
+
+        /* ============================
+           頁面載入檢查 URL 是否帶有 ?code=xxxxxx (掃描 QR Code 直接進入)
+        ============================ */
+        window.addEventListener('DOMContentLoaded', () => {
+            const params = new URLSearchParams(window.location.search);
+            const urlCode = params.get('code');
+            if (urlCode && /^\d{6}$/.test(urlCode)) {
+                selectRole('mobile');
+                switchPairingTab('input');
+                document.getElementById('input-target-code').value = urlCode;
+                showToast(`已自動帶入配對碼 ${urlCode}，正在連線...`, 'info');
+                setTimeout(() => connectToTarget(urlCode), 400);
+            }
+        });
+    </script>
+</body>
+</html>
